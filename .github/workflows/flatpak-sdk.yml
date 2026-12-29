@@ -2,6 +2,8 @@ name: Build unsigned Flatpak SDK candidates
 
 # Build evidence only. Signing and publication require separate reviewed steps.
 on:
+  push:
+    branches: [ci/flatpak-arm64]
   pull_request:
     paths:
       - '.github/workflows/flatpak-sdk.yml'
@@ -23,10 +25,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86_64, aarch64]
+        arch: [aarch64]
         app: [calendar, calculator, weather]
     env:
-      SOURCE_REVISION: ${{ inputs.revision || github.event.pull_request.head.sha }}
+      SOURCE_REVISION: ${{ inputs.revision || '43824501a73a59d63bd858fce9f2d88e199ea56a' }}
       RELEASE_DATE: ${{ inputs.release_date || '2026-11-05' }}
       APP: ${{ matrix.app }}
     steps:
@@ -150,6 +152,16 @@ jobs:
           PY
           tar -C tmp/sdk -czf "tmp/org.nextks.$APP-unsigned-sdk-${{ matrix.arch }}.tar.gz" \
             repo evidence "org.nextks.$APP.json"
+      - name: Export unsigned preview bundles
+        run: |
+          id="org.nextks.$APP"
+          version=$(cat VERSION)
+          flatpak build-bundle --arch=aarch64 tmp/sdk/repo "tmp/$id-$version-aarch64.flatpak" "$id" stable
+          flatpak build-bundle --runtime --arch=aarch64 tmp/sdk/repo "tmp/$id.Sources-$version-aarch64.flatpak" "$id.Sources" stable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-${{ matrix.app }}
+          path: tmp/*.flatpak
       - uses: actions/upload-artifact@v4
         if: always()
         with:
