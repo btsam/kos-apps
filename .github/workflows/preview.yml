@@ -1,0 +1,54 @@
+name: Verify and publish ARM64 preview
+on:
+  push:
+    branches: [ci/verify-preview]
+    paths: [.github/workflows/preview.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  preview:
+    if: github.repository == 'btsam/kos-apps'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_REPO: btsam/kos-apps
+      RUN: '52563649955'
+      SOURCE: 0ca4105abc2395df52a0c163653c4a2a9fd4fbde
+    steps:
+      - name: Download the successful pinned build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
+          jq -e '.head_sha == "ec8308954603d1271a79da92752c8024e1aabbea" and .conclusion == "success" and .head_branch == "ci/flatpak-arm64"' run.json
+          gh run download "$RUN" --pattern 'preview-*' -D incoming
+      - name: Verify Flatpak refs and ELF architecture
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y flatpak ostree
+          mkdir dist
+          find incoming -type f -name '*.flatpak' -exec cp -t dist {} +
+          find incoming -type f -name '*.tar.gz' ! -name '*validation*' -exec cp -t dist {} +
+          ostree init --repo=repo --mode=archive-z2
+          for pair in org.nextks.weather:kos-weather org.nextks.calendar:kos-calendar org.nextks.calculator:kos-calculator; do
+            id=${pair%:*}
+            exe=${pair#*:}
+            flatpak build-import-bundle repo dist/"$id"-*-aarch64.flatpak
+            ref="app/$id/aarch64/stable"
+            ostree --repo=repo cat "$ref" /metadata | grep -Fx 'runtime=org.kde.Platform/aarch64/6.11'
+            ostree --repo=repo cat "$ref" "/files/bin/$exe" > executable
+            LC_ALL=C readelf -h executable | grep -E 'Machine: +AArch64$'
+            if [[ "$id" != org.nextkde.KMusic ]]; then
+              flatpak build-import-bundle repo dist/"$id".Sources-*-aarch64.flatpak
+              ostree --repo=repo rev-parse "runtime/$id.Sources/aarch64/stable"
+            fi
+          done
+          ostree --repo=repo fsck
+          cd dist
+          sha256sum * > SHA256SUMS
+      - name: Publish unsigned community prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "arm64-preview-${SOURCE:0:8}" dist/* --target "$SOURCE" --prerelease --title 'kos-apps · ARM64 Linux Flatpak 测试版' --notes "社区构建，未经 NextKde 官方签名。适用于 Linux aarch64 和 KDE Platform 6.11。安装时选择文件名以 -aarch64.flatpak 结尾且不含 .Sources 的应用包。.Sources 为配套源码。已校验 OSTree、运行时架构和主程序 ELF。建议在测试环境使用，应用 ID 与正式版相同。源码提交 $SOURCE 。[构建记录](https://github.com/$GH_REPO/actions/runs/$RUN)"
